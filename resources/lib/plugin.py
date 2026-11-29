@@ -804,7 +804,7 @@ def collection(collection_id, collection_path, title, parent_block_id):
     xbmc_helper().set_folder(list_items, pluginurl, pluginhandle, pluginquery, viewtype, title)
 
 
-def play_movie(path):
+def play_movie(path, info_labels=None):
 
     movie_data = lib_joyn().get_graphql_response('MOVIES', {
             'path': path,
@@ -819,7 +819,17 @@ def play_movie(path):
         video_id = movie['video']['id']
         client_data = dumps(get_video_client_data(video_id, 'VOD', movie))
         movie_id = movie['id']
-        play_video(video_id, client_data, 'VOD', movie_id=movie_id, path=path)
+        if info_labels is not None:
+            info_labels = lib_joyn().get_metadata(movie, 'EPISODE', 'MOVIE').get('infoLabels', {})
+
+        play_video(
+            video_id,
+            client_data,
+            'VOD',
+            movie_id=movie_id,
+            path=path,
+            info_labels=info_labels
+        )
     else:
         from xbmcplugin import endOfDirectory
         endOfDirectory(handle=pluginhandle, succeeded=False)
@@ -828,7 +838,7 @@ def play_movie(path):
                                           xbmc_helper().translation('MSG_NO_CONTENT'), default_icon)
 
 
-def play_video(video_id, client_data, stream_type, season_id=None, movie_id=None, compilation_id=None, path=None, retries=0):
+def play_video(video_id, client_data, stream_type, season_id=None, movie_id=None, compilation_id=None, path=None, retries=0, info_labels=None):
 
     from xbmc import getCondVisibility
     xbmc_helper().log_debug('play_video: video_id {} - try no: {}', video_id, retries)
@@ -845,6 +855,9 @@ def play_video(video_id, client_data, stream_type, season_id=None, movie_id=None
         if not is_helper.check_inputstream():
             xbmc_helper().dialog_id('MSG_WIDEVINE_NOT_FOUND')
             exit(0)
+
+    if info_labels is not None:
+        list_item = xbmc_helper().set_videoinfo(list_item, info_labels)
 
     try:
         from .submodules.libjoyn_video import get_video_data
@@ -922,7 +935,7 @@ def play_video(video_id, client_data, stream_type, season_id=None, movie_id=None
         if retries < CONST.get('MAX_VIDEO_TRIES'):
             xbmc_helper().log_notice('Getting videostream / manifest failed with Exception: {} - current try {} of {}', e, retries,
                                      CONST.get('MAX_VIDEO_TRIES'))
-            play_video(video_id, client_data, stream_type, season_id=season_id, movie_id=movie_id, compilation_id=compilation_id, path=path, retries=(retries + 1))
+            play_video(video_id, client_data, stream_type, season_id=season_id, movie_id=movie_id, compilation_id=compilation_id, path=path, retries=(retries + 1), info_labels=info_labels)
         else:
             succeeded = False
             xbmc_helper().log_error('Getting videostream / manifest failed with Exception: {}', e)
@@ -975,6 +988,9 @@ def get_dir_entry(mode,
             'viewtype': viewtype,
             'path': path,
     }
+
+    if mode in ('play_video', 'play_movie'):
+        params['info_labels'] = dumps(metadata.get('infoLabels', {}))
 
     if favorite_item is not None:
         params.update({'favorite_item': dumps(favorite_item)})
@@ -1106,34 +1122,39 @@ def run(_pluginurl, _pluginhandle, _pluginquery, addon):
                 season_episodes(params['season_id'], title)
 
             elif mode == 'play_movie' and 'path' in param_keys:
-                play_movie(params['path'])
+                info_labels = loads(params['info_labels']) if params.get('info_labels') else None
+                play_movie(params['path'], info_labels=info_labels)
 
             elif mode == 'play_video' and 'video_id' in param_keys:
+                info_labels = loads(params['info_labels']) if params.get('info_labels') else None
                 if 'client_data' in param_keys:
                     if 'season_id' in param_keys:
                         play_video(video_id=params['video_id'],
                                    client_data=params['client_data'],
                                    stream_type=stream_type,
                                    season_id=params['season_id'],
-                                   path=params['path'])
+                                   path=params['path'],
+                                   info_labels=info_labels)
                     elif 'movie_id' in param_keys:
                         play_video(video_id=params['video_id'],
                                    client_data=params['client_data'],
                                    stream_type=stream_type,
                                    movie_id=params['movie_id'],
-                                   path=params['path'])
+                                   path=params['path'],
+                                   info_labels=info_labels)
                     elif 'compilation_id' in param_keys:
                         play_video(video_id=params['video_id'],
                                    client_data=params['client_data'],
                                    stream_type=stream_type,
-                                   compilation_id=params['compilation_id'])
+                                   compilation_id=params['compilation_id'],
+                                   info_labels=info_labels)
                     else:
-                        play_video(video_id=params['video_id'], client_data=params['client_data'], stream_type=stream_type)
+                        play_video(video_id=params['video_id'], client_data=params['client_data'], stream_type=stream_type, info_labels=info_labels)
                 elif stream_type == 'LIVE':
                     from .submodules.libjoyn_video import get_video_client_data
                     play_video(video_id=params['video_id'],
                                client_data=params.get('client_data', dumps(get_video_client_data(params['video_id'], stream_type))),
-                               stream_type=stream_type)
+                               stream_type=stream_type, info_labels=info_labels)
 
             elif mode == 'compilation_items' and 'compilation_id' in param_keys and 'path' in param_keys:
                 get_compilation_items(params['compilation_id'], params['path'], title)
